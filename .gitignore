@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+*.egg-info/
+
+# Node
+node_modules/
+.next/
+out/
+
+# 数据（用户上传的视频/字幕/生成产物）
+backend/data/
+
+# 环境配置
+.env
+.env.local
+
+# 系统文件
+.DS_Store
+Thumbs.db
+*.log
