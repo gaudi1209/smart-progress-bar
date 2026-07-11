@@ -19,11 +19,31 @@ def extract_auto(subtitles: list, duration: float, interval: int = 60) -> Chapte
 
 
 async def extract_ai(subtitles: list, duration: float) -> ChapterOverview:
-    sub_text = "\n".join(f"[{s.start_time:.1f}s] {s.text}" for s in subtitles)
-    if len(sub_text) > 15000:
-        sub_text = sub_text[:15000] + "\n...(已截断)"
+    sub_text = _sample_subtitles(subtitles, duration)
     text = await extract_chapters_text(sub_text, duration)
     return ChapterOverview.from_text(text, duration)
+
+
+def _sample_subtitles(subtitles: list, duration: float) -> str:
+    """按时间窗口均匀采样字幕，确保 AI 看到整条视频全貌。
+
+    窗口数约 24 个（每 5 分钟一窗），每窗取最有代表性的一句（最长），用时间戳标注。
+    """
+    if not subtitles:
+        return ""
+    # 每窗约 5 分钟，上限 24 窗
+    num_windows = max(6, min(24, int(duration / 300) or 1))
+    window_size = duration / num_windows
+    lines = []
+    for i in range(num_windows):
+        ws = i * window_size
+        in_window = [s for s in subtitles if ws <= s.start_time < ws + window_size]
+        if not in_window:
+            continue
+        rep = max(in_window, key=lambda s: len(s.text))
+        m, s_sec = divmod(int(rep.start_time), 60)
+        lines.append(f"[{m:02d}:{s_sec:02d}] {rep.text}")
+    return "\n".join(lines)
 
 
 def validate(chapters: list[Chapter], duration: float) -> dict:

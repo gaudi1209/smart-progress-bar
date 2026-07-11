@@ -6,6 +6,15 @@ from .chapters import format_ffmetadata
 from .models import Chapter
 
 
+def _probe_size(video_path: Path) -> tuple[int, int]:
+    """获取视频宽高"""
+    cmd = ["ffprobe", "-v", "error", "-select_streams", "v:0",
+           "-show_entries", "stream=width,height", "-of", "csv=p=0", str(video_path)]
+    result = subprocess.run(cmd, capture_output=True, text=True, check=True)
+    w, h = result.stdout.strip().split(",")
+    return int(w), int(h)
+
+
 def compose(
     video_path: str | Path,
     bar_path: str | Path,
@@ -16,13 +25,13 @@ def compose(
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    # 用 overlay 叠加进度条到视频上（而非 vstack）
-    if position == "top":
-        overlay_y = "0"
-    else:
-        overlay_y = "main_h-overlay_h"
+    video_w, video_h = _probe_size(Path(video_path))
 
-    filter_complex = f"[0:v][1:v]overlay=0:{overlay_y}"
+    # 显式把 bar 缩放到视频宽度、高度 90px，再 vstack 垂直堆叠（不遮挡原视频）
+    if position == "top":
+        filter_complex = f"[1:v]scale={video_w}:90[bar];[bar][0:v]vstack=inputs=2"
+    else:
+        filter_complex = f"[1:v]scale={video_w}:90[bar];[0:v][bar]vstack=inputs=2"
 
     # 先尝试 NVENC 硬件编码，失败则回退到 libx264
     hw_cmd = [

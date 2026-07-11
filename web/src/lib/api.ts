@@ -82,6 +82,13 @@ export const api = {
     return res.json();
   },
 
+  async uploadBar(pid: string, file: File) {
+    const form = new FormData();
+    form.append("file", file);
+    const res = await apiFetch(`/api/projects/${pid}/upload-bar`, { method: "POST", body: form });
+    return res.json();
+  },
+
   async transcribe(pid: string) {
     const res = await apiFetch(`/api/projects/${pid}/transcribe`, { method: "POST" });
     return res.json();

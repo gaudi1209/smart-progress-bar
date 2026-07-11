@@ -301,6 +301,24 @@ export default function Home() {
             } catch (e) { alert("合成失败: " + (e as Error).message); }
             finally { if (timer) clearInterval(timer); setProgressPct(100); setGenerating(false); setTimeout(() => setProgressActive(false), 1000); }
           }} disabled={!info}>合成视频</button>
+          {info && (
+            <button style={{ ...S.btnOutline, ...(!info ? S.disabled : {}) }} onClick={async () => {
+              const input = document.createElement("input");
+              input.type = "file";
+              input.accept = "video/mp4,video/quicktime,video/x-matroska,.mp4,.mov,.mkv";
+              input.onchange = async () => {
+                const file = input.files?.[0];
+                if (!file) return;
+                try {
+                  setUploading(true);
+                  await api.uploadBar(info.id, file);
+                  alert("进度条已载入，点击合成视频使用");
+                } catch (e) { alert("载入失败: " + (e as Error).message); }
+                finally { setUploading(false); }
+              };
+              input.click();
+            }} disabled={uploading}>{uploading ? "载入中..." : "载入进度条"}</button>
+          )}
           <Link href="/settings" style={{ ...S.btnOutline, textDecoration: "none" }}>
             设置
           </Link>

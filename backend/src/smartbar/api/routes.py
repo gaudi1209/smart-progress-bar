@@ -84,7 +84,10 @@ async def transcribe_project(pid: str):
     audio_path = pdir / "audio.wav"
     extract_audio(video_path, audio_path)
     settings = get_settings()
-    subtitles = await transcribe(audio_path, server_url=settings.asr.server_url)
+    try:
+        subtitles = await transcribe(audio_path, server_url=settings.asr.server_url)
+    except Exception as e:
+        raise HTTPException(502, f"语音识别失败（请确认 FunASR 服务已启动 http://localhost:10095）: {e}") from e
     _save_json(pdir / "subtitles.json", [s.model_dump() for s in subtitles])
     info.duration = estimate_duration(subtitles)
     _save_json(pdir / "info.json", info.model_dump())
@@ -171,6 +174,16 @@ def compose_project(pid: str, theme: str = "morandi-teal", position: str = "top"
         import shutil
         shutil.copy2(out_path, out_with_chapters)
     return {"path": f"/api/projects/{pid}/download/final.mp4"}
+
+
+@router.post("/projects/{pid}/upload-bar")
+async def upload_bar(pid: str, file: UploadFile = File(...)):
+    """上传自定义进度条视频，覆盖自动生成的 bar.mp4"""
+    _load_project_info(pid)
+    pdir = get_projects_dir() / pid
+    content = await file.read()
+    (pdir / "bar.mp4").write_bytes(content)
+    return {"ok": True, "size": len(content)}
 
 
 @router.post("/projects/{pid}/trim")
