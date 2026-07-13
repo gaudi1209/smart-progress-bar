@@ -3,10 +3,12 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 from .encoder import VideoEncoder, get_font, hex_to_rgba, ProgressCallback
-from .models import Chapter, ColorScheme, VideoConfig
+from .models import Chapter, ColorScheme, Subtitle, VideoConfig
 from .themes import get_theme, DEFAULT_THEME
 
 NUM_ROWS = 3
+SUB_HEIGHT = 80
+
 
 
 def render_bar_frame(
@@ -30,6 +32,15 @@ def render_bar_frame(
     return img
 
 
+def render_frame_bytes(args: tuple) -> bytes:
+    """模块级函数：渲染单帧返回 RGBA 字节（供多进程调用）
+    args = (chapters, duration, video, scheme, t)
+    """
+    chapters, duration, video, scheme, t = args
+    img = render_bar_frame(chapters, duration, t, video, scheme)
+    return img.tobytes()
+
+
 def generate_bar(
     chapters: list[Chapter],
     duration: float,
@@ -49,7 +60,107 @@ def generate_bar(
     def render(t: float) -> Image.Image:
         return render_bar_frame(chapters, duration, t, video, scheme)
 
-    return encoder.encode(duration, render, output_path, format=format, progress_callback=progress_callback)
+    return encoder.encode_parallel(
+        duration, render, render_frame_bytes,
+        render_args=(chapters, duration, video, scheme),
+        output_path=output_path, format=format, progress_callback=progress_callback,
+    )
+
+
+# === 字幕条（黑底白字，vstack 到视频底部） ===
+
+
+def render_sub_frame(
+    subtitles: list[Subtitle],
+    current_time: float,
+    width: int,
+    height: int,
+) -> Image.Image:
+    img = Image.new("RGBA", (width, height), (0, 0, 0, 255))
+    draw = ImageDraw.Draw(img)
+    # 找当前时间的活跃字幕
+    active = ""
+    for s in subtitles:
+        if s.start_time <= current_time <= s.end_time:
+            active = s.text
+            break
+    if not active:
+        return img
+
+    font = get_font(max(14, int(height * 0.35)))
+    pad = 12
+    max_w = width - pad * 2
+    lines = _wrap_text(active, draw, font, max_w, 2)
+    bb = draw.textbbox((0, 0), "测", font=font)
+    line_h = bb[3] - bb[1]
+    total_h = len(lines) * line_h
+    start_y = (height - total_h) // 2
+    for i, line in enumerate(lines):
+        lb = draw.textbbox((0, 0), line, font=font)
+        lw = lb[2] - lb[0]
+        lx = (width - lw) // 2
+        ly = start_y + i * line_h - lb[1]
+        draw.text((lx, ly), line, font=font, fill=(255, 255, 255, 255))
+    return img
+
+
+def render_sub_frame_bytes(args: tuple) -> bytes:
+    """args = (subtitles, width, height, t)"""
+    subtitles, width, height, t = args
+    img = render_sub_frame(subtitles, t, width, height)
+    return img.tobytes()
+
+
+def generate_subtitle_strip(
+    subtitles: list[Subtitle],
+    duration: float,
+    output_path: str | Path,
+    *,
+    width: int = 1920,
+    fps: int = 2,
+) -> Path:
+    output_path = Path(output_path)
+    encoder = VideoEncoder(width, SUB_HEIGHT, fps)
+
+    def render(t: float) -> Image.Image:
+        return render_sub_frame(subtitles, t, width, SUB_HEIGHT)
+
+    return encoder.encode_parallel(
+        duration, render, render_sub_frame_bytes,
+        render_args=(subtitles, width, SUB_HEIGHT),
+        output_path=output_path, format="mp4",
+    )
+
+
+def _wrap_text(text: str, draw, font, max_w: int, max_lines: int) -> list[str]:
+    if not text:
+        return [""]
+    bb = draw.textbbox((0, 0), text, font=font)
+    if bb[2] - bb[0] <= max_w:
+        return [text]
+    lines = []
+    remaining = text
+    while remaining and len(lines) < max_lines:
+        if len(lines) == max_lines - 1:
+            line = remaining
+            bb = draw.textbbox((0, 0), line + "..", font=font)
+            while bb[2] - bb[0] > max_w and len(line) > 1:
+                line = line[:-1]
+                bb = draw.textbbox((0, 0), line + "..", font=font)
+            lines.append(line + "..")
+            break
+        line = ""
+        for ch in remaining:
+            test = line + ch
+            bb = draw.textbbox((0, 0), test, font=font)
+            if bb[2] - bb[0] > max_w:
+                break
+            line = test
+        if not line:
+            line = remaining[0]
+        lines.append(line)
+        remaining = remaining[len(line):]
+    return lines
 
 
 def render_preview(

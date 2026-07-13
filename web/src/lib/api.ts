@@ -49,6 +49,11 @@ export const api = {
     return res.json();
   },
 
+  async summary(pid: string) {
+    const res = await apiFetch(`/api/projects/${pid}/summary`, { method: "POST" });
+    return res.json();
+  },
+
   async updateChapters(pid: string, overview: { chapters: ChapterData[]; duration: number }) {
     const res = await apiFetch(`/api/projects/${pid}/chapters`, {
       method: "PUT",
@@ -72,8 +77,8 @@ export const api = {
     return `${API_BASE}/api/projects/${pid}/preview-bar?theme=${theme}&progress=${progress}`;
   },
 
-  async compose(pid: string, theme = "morandi-teal", position = "top") {
-    const res = await apiFetch(`/api/projects/${pid}/compose?theme=${theme}&position=${position}`, { method: "POST" });
+  async compose(pid: string, theme = "morandi-teal", position = "top", burnSubtitles = true) {
+    const res = await apiFetch(`/api/projects/${pid}/compose?theme=${theme}&position=${position}&burn_subtitles=${burnSubtitles}`, { method: "POST" });
     return res.json();
   },
 
@@ -86,6 +91,15 @@ export const api = {
     const form = new FormData();
     form.append("file", file);
     const res = await apiFetch(`/api/projects/${pid}/upload-bar`, { method: "POST", body: form });
+    return res.json();
+  },
+
+  async uploadSubtitles(pid: string, subtitles: any[]) {
+    const res = await apiFetch(`/api/projects/${pid}/upload-subtitles`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ subtitles }),
+    });
     return res.json();
   },
 

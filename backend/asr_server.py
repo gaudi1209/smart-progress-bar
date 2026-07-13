@@ -97,7 +97,9 @@ async def transcribe(file: UploadFile = File(...), model_name: str = "paraformer
 
     try:
         m = get_model()
-        result = m.generate(input=tmp_path, batch_size_s=300)
+        # 在线程池中跑模型推理，不阻塞事件循环 → 支持并发请求
+        from starlette.concurrency import run_in_threadpool
+        result = await run_in_threadpool(m.generate, input=tmp_path, batch_size_s=300)
         res = result[0] if result else {}
         full_text = res.get("text", "")
 

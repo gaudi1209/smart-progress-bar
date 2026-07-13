@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { api } from "@/lib/api";
 
@@ -15,9 +15,9 @@ interface ChapterData {
 }
 
 const S = {
-  btnPrimary: { padding: "10px 20px", border: "none", borderRadius: 6, fontSize: 14, fontWeight: 500, cursor: "pointer", background: "#7d9d9c", color: "#fff", transition: "background 0.2s", lineHeight: "1.4", display: "inline-flex", alignItems: "center", justifyContent: "center", WebkitAppearance: "none" } as React.CSSProperties,
-  btnSuccess: { padding: "10px 20px", border: "none", borderRadius: 6, fontSize: 14, fontWeight: 500, cursor: "pointer", background: "#8b9a7d", color: "#fff", transition: "background 0.2s", lineHeight: "1.4", display: "inline-flex", alignItems: "center", justifyContent: "center", WebkitAppearance: "none" } as React.CSSProperties,
-  btnOutline: { padding: "10px 20px", border: "1px solid #d4d2cd", borderRadius: 6, fontSize: 14, fontWeight: 500, cursor: "pointer", background: "#fefefe", color: "#6b6966", transition: "background 0.2s", lineHeight: "1.4", display: "inline-flex", alignItems: "center", justifyContent: "center", WebkitAppearance: "none" } as React.CSSProperties,
+  btnPrimary: { padding: "0 20px", height: 40, border: "1px solid #7d9d9c", borderRadius: 6, fontSize: 14, fontWeight: 500, cursor: "pointer", background: "#7d9d9c", color: "#fff", transition: "background 0.2s", display: "inline-flex", alignItems: "center", justifyContent: "center", WebkitAppearance: "none", boxSizing: "border-box", flexShrink: 0 } as React.CSSProperties,
+  btnSuccess: { padding: "0 20px", height: 40, border: "1px solid #8b9a7d", borderRadius: 6, fontSize: 14, fontWeight: 500, cursor: "pointer", background: "#8b9a7d", color: "#fff", transition: "background 0.2s", display: "inline-flex", alignItems: "center", justifyContent: "center", WebkitAppearance: "none", boxSizing: "border-box", flexShrink: 0 } as React.CSSProperties,
+  btnOutline: { padding: "0 20px", height: 40, border: "1px solid #d4d2cd", borderRadius: 6, fontSize: 14, fontWeight: 500, cursor: "pointer", background: "#fefefe", color: "#6b6966", transition: "background 0.2s", display: "inline-flex", alignItems: "center", justifyContent: "center", WebkitAppearance: "none", boxSizing: "border-box", flexShrink: 0 } as React.CSSProperties,
   disabled: { opacity: 0.5, cursor: "not-allowed" } as React.CSSProperties,
 };
 
@@ -51,6 +51,15 @@ export default function Home() {
   const [progressText, setProgressText] = useState("");
   const [progressActive, setProgressActive] = useState(false);
   const [progressPct, setProgressPct] = useState(0);
+  const [subView, setSubView] = useState<"list" | "edit">("list");
+  const [burnSubs, setBurnSubs] = useState(true);
+  const [editingSubIdx, setEditingSubIdx] = useState<number | null>(null);
+  const [editingSubText, setEditingSubText] = useState("");
+  const [summaryText, setSummaryText] = useState("");
+  const [summaryChapters, setSummaryChapters] = useState<ChapterData[]>([]);
+  const [subPanel, setSubPanel] = useState<"subs" | "summary">("subs");
+  const [summarizing, setSummarizing] = useState(false);
+  const subSegments = useMemo(() => parseSrt(subtitleText), [subtitleText]);
 
   // mount 后恢复 localStorage 状态，避免 hydration 不匹配
   useEffect(() => {
@@ -62,6 +71,7 @@ export default function Home() {
   }, []);
   const inputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
 
   function setInfo(val: any) {
     setInfoState(val);
@@ -159,6 +169,30 @@ export default function Home() {
     finally { setAnalyzing(false); setProgressActive(false); }
   }
 
+  async function handleSummary() {
+    if (!info) return;
+    setSummarizing(true);
+    setProgressActive(true);
+    setProgressText("正在生成 AI 纪要...");
+    try {
+      const result = await api.summary(info.id);
+      setSummaryText(result.summary || "");
+      setSummaryChapters(result.chapters || []);
+      setSubPanel("summary");
+    } catch (e) { alert("纪要生成失败: " + (e as Error).message); }
+    finally { setSummarizing(false); setProgressActive(false); }
+  }
+
+  function handleChaptersFromSummary() {
+    if (!summaryChapters.length) { alert("请先生成 AI 纪要"); return; }
+    setChapters(summaryChapters);
+    const lines = summaryChapters.map((c) => `${fmt(c.start_time)} ${c.title}`);
+    setOverviewText(lines.join("\n"));
+    if (info) {
+      api.updateChapters(info.id, { chapters: summaryChapters, duration: info.duration || 0 }).catch(() => {});
+    }
+  }
+
   async function handleApply() {
     if (!info || !textareaRef.current) return;
     const text = textareaRef.current.value;
@@ -186,7 +220,15 @@ export default function Home() {
     setProgressPct(0);
     setProgressText("正在生成进度条视频...");
     const timer = setInterval(() => setProgressPct((p) => Math.min(p + Math.random() * 3, 90)), 500);
-    try { await api.generateBar(info.id); setPreviewUrl(api.getPreviewUrl(info.id) + "&t=" + Date.now()); setProgressPct(100); }
+    try {
+      // 确保 chapters 已保存到后端
+      if (chapters.length > 0) {
+        await api.updateChapters(info.id, { chapters, duration: info.duration || 0 });
+      }
+      await api.generateBar(info.id);
+      setPreviewUrl(api.getPreviewUrl(info.id) + "&t=" + Date.now());
+      setProgressPct(100);
+    }
     catch (e) { alert("生成失败: " + (e as Error).message); }
     finally { clearInterval(timer); setGenerating(false); setTimeout(() => setProgressActive(false), 1000); }
   }
@@ -201,6 +243,43 @@ export default function Home() {
     const s = Math.floor(sec % 60);
     const ms = Math.floor((sec % 1) * 1000);
     return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")},${String(ms).padStart(3, "0")}`;
+  }
+
+  interface SubSegment { start: number; end: number; text: string; }
+
+  function parseSrt(text: string): SubSegment[] {
+    const blocks = text.trim().split(/\n\s*\n/);
+    const segs: SubSegment[] = [];
+    for (const block of blocks) {
+      const lines = block.split("\n");
+      const timeLine = lines.find((l) => l.includes("-->"));
+      if (!timeLine) continue;
+      const m = timeLine.match(/(\d{2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2})[,.](\d{3})/);
+      if (!m) continue;
+      const start = +m[1] * 3600 + +m[2] * 60 + +m[3] + +m[4] / 1000;
+      const end = +m[5] * 3600 + +m[6] * 60 + +m[7] + +m[8] / 1000;
+      const txt = lines.slice(lines.indexOf(timeLine) + 1).join(" ").trim();
+      if (txt) segs.push({ start, end, text: txt });
+    }
+    return segs;
+  }
+
+  function seekTo(t: number) {
+    const v = videoRef.current;
+    if (v) { v.currentTime = t; v.play().catch(() => {}); }
+  }
+
+  function updateSubSegment(idx: number, newText: string) {
+    const segs = parseSrt(subtitleText);
+    if (idx >= segs.length) return;
+    segs[idx].text = newText;
+    // 重建 SRT 文本
+    const lines = segs.map((s, i) => `${i + 1}\n${fmtSrt(s.start)} --> ${fmtSrt(s.end)}\n${s.text}`);
+    setSubtitleText(lines.join("\n\n"));
+    // 异步保存到后端
+    if (info) {
+      api.uploadSubtitles(info.id, segs.map((s, i) => ({ index: i + 1, start_time: s.start, end_time: s.end, text: s.text }))).catch(() => {});
+    }
   }
 
   async function downloadBlob(blob: Blob, name: string, ext: string) {
@@ -254,22 +333,25 @@ export default function Home() {
     <>
     <div style={{ maxWidth: 1100, margin: "20px auto", padding: "0 20px" }}>
       {/* 顶部按钮栏 */}
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16, flexWrap: "wrap", gap: 8 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
           <button style={{ ...S.btnOutline }} onClick={() => inputRef.current?.click()} disabled={uploading}>
             {uploading ? "上传中..." : "上传文件"}
           </button>
           <input ref={inputRef} type="file" accept=".srt,.vtt,.ass,.ssa,.mp4,.mov,.webm,.mkv,.avi" style={{ display: "none" }} onChange={(e) => { if (e.target.files?.[0]) handleFile(e.target.files[0]); }} />
           {info && <span style={{ fontSize: 13, color: "#6b6966" }}>{info.source_name} | {fmt(info.duration)}</span>}
         </div>
-        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           {info?.source_type === "video" && (
             <button style={{ ...S.btnPrimary, ...(transcribing ? S.disabled : {}) }} onClick={handleTranscribe} disabled={transcribing}>
               {transcribing ? "提取中..." : "提取字幕"}
             </button>
           )}
+          <button style={{ ...S.btnPrimary, ...(summarizing || !info ? S.disabled : {}) }} onClick={handleSummary} disabled={summarizing || !info}>
+            {summarizing ? "纪要中..." : "AI 纪要"}
+          </button>
           <button style={{ ...S.btnPrimary, ...(analyzing || !info ? S.disabled : {}) }} onClick={() => handleAnalyze("ai")} disabled={analyzing || !info}>
-            {analyzing ? "分析中..." : "AI 分析"}
+            {analyzing ? "分析中..." : "AI 章节"}
           </button>
           <button style={{ ...S.btnSuccess, ...(generating || !chapters.length ? S.disabled : {}) }} onClick={handleGenerate} disabled={generating || !chapters.length}>
             {generating ? "生成中..." : "生成进度条"}
@@ -284,6 +366,9 @@ export default function Home() {
               } catch (e) { alert("下载失败: " + (e as Error).message); }
             }}>下载进度条</button>
           )}
+          <button style={{ ...(burnSubs ? S.btnSuccess : S.btnOutline) }} onClick={() => setBurnSubs(!burnSubs)}>
+            {burnSubs ? "✓ 渲染字幕" : "渲染字幕"}
+          </button>
           <button style={{ ...S.btnPrimary, ...(!info ? S.disabled : {}) }} onClick={async () => {
             if (!info) return;
             let timer: ReturnType<typeof setInterval> | null = null;
@@ -293,7 +378,7 @@ export default function Home() {
               setProgressPct(0);
               setProgressText("正在合成视频...");
               timer = setInterval(() => setProgressPct((p) => Math.min(p + Math.random() * 2, 90)), 1000);
-              await api.compose(info.id);
+              await api.compose(info.id, "morandi-teal", "top", burnSubs);
               const resp = await fetch(api.getDownloadUrl(info.id, "final.mp4"));
               const blob = await resp.blob();
               const baseName = (info.source_name || "video").replace(/\.[^.]+$/, "") + "_composed.mp4";
@@ -343,7 +428,7 @@ export default function Home() {
         style={{ background: dragOver ? "#2a2a2a" : "#1a1a1a", borderRadius: 6, marginBottom: 16, position: "relative", aspectRatio: "16/9", display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden", border: dragOver ? "2px dashed #7d9d9c" : "none", transition: "border 0.2s" }}
       >
         {info?.source_type === "video" ? (
-          <video src={api.getDownloadUrl(info.id, info.source_name)} style={{ width: "100%", height: "100%", objectFit: "contain" }} controls crossOrigin="anonymous">
+          <video ref={videoRef} src={api.getDownloadUrl(info.id, info.source_name)} style={{ width: "100%", height: "100%", objectFit: "contain" }} controls crossOrigin="anonymous">
             <track kind="subtitles" label="中文字幕" srcLang="zh" src={`${API_BASE}/api/projects/${info.id}/subtitles.srt`} default />
           </video>
         ) : info ? (
@@ -376,30 +461,62 @@ export default function Home() {
       {/* 字幕 + 右侧章节概述 */}
       <div style={{ display: "flex", gap: 16, height: "calc(100vh - 400px)", minHeight: 400 }}>
         <div style={{ flex: 2, display: "flex" }}>
-          {/* 字幕文本框 */}
+          {/* 字幕/纪要 面板 */}
           <div style={{ background: "#fefefe", border: "1px solid #e8e6e1", borderRadius: 6, display: "flex", flexDirection: "column", flex: 1, overflow: "hidden" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px 16px", borderBottom: "1px solid #e8e6e1", flexShrink: 0 }}>
-              <h3 style={{ fontSize: 16, fontWeight: 500, color: "#4a4a47", margin: 0 }}>字幕</h3>
-              <div style={{ display: "flex", gap: 8 }}>
-                <button style={{ ...S.btnOutline, padding: "6px 14px", fontSize: 13 }} onClick={async () => { const t = await loadFile(".srt,.SRT"); if (t) setSubtitleText(t); }}>载入 SRT</button>
-                <button style={{ ...S.btnOutline, padding: "6px 14px", fontSize: 13 }} onClick={() => saveFile(subtitleText, "subtitles.srt", [{ description: "SRT 字幕", accept: { "text/plain": [".srt"] } }])} disabled={!subtitleText}>保存 SRT</button>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 16px", borderBottom: "1px solid #e8e6e1", flexShrink: 0, gap: 8, flexWrap: "wrap" }}>
+              <div style={{ display: "flex", gap: 4 }}>
+                <button style={{ ...S.btnOutline, height: 32, padding: "0 14px", fontSize: 13, ...(subPanel === "subs" ? { background: "#7d9d9c", color: "#fff", border: "1px solid #7d9d9c" } : {}) }} onClick={() => setSubPanel("subs")}>字幕</button>
+                <button style={{ ...S.btnOutline, height: 32, padding: "0 14px", fontSize: 13, ...(subPanel === "summary" ? { background: "#7d9d9c", color: "#fff", border: "1px solid #7d9d9c" } : {}) }} onClick={() => setSubPanel("summary")}>AI 纪要</button>
               </div>
+              {subPanel === "subs" ? (
+                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                  <button style={{ ...S.btnOutline, height: 32, padding: "0 14px", fontSize: 13 }} onClick={async () => { const t = await loadFile(".srt,.SRT"); if (t) setSubtitleText(t); }}>载入</button>
+                  <button style={{ ...S.btnOutline, height: 32, padding: "0 14px", fontSize: 13 }} onClick={() => saveFile(subtitleText, "subtitles.srt", [{ description: "SRT 字幕", accept: { "text/plain": [".srt"] } }])} disabled={!subtitleText}>保存SRT</button>
+                </div>
+              ) : (
+                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                  <button style={{ ...S.btnOutline, height: 32, padding: "0 14px", fontSize: 13 }} onClick={handleChaptersFromSummary} disabled={!summaryChapters.length}>导入章节</button>
+                  <button style={{ ...S.btnOutline, height: 32, padding: "0 14px", fontSize: 13 }} onClick={() => saveFile(summaryText, "summary.md", [{ description: "Markdown", accept: { "text/markdown": [".md"] } }])} disabled={!summaryText}>保存MD</button>
+                </div>
+              )}
             </div>
-            <textarea
-              value={subtitleText}
-              onChange={(e) => setSubtitleText(e.target.value)}
-              onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); }}
-              onDrop={(e) => {
-                e.preventDefault(); e.stopPropagation();
-                const file = e.dataTransfer.files[0];
-                if (!file) return;
-                const reader = new FileReader();
-                reader.onload = (ev) => setSubtitleText(ev.target?.result as string || "");
-                reader.readAsText(file);
-              }}
-              style={{ width: "100%", flex: 1, padding: 16, border: "none", resize: "none", fontFamily: "monospace", fontSize: 13, lineHeight: 1.6, color: "#4a4a47", outline: "none", boxSizing: "border-box" }}
-              placeholder={subtitleText ? "" : "拖拽 SRT 文件到此处，或上传视频后提取字幕"}
-            />
+            {subPanel === "summary" ? (
+              <div style={{ flex: 1, overflowY: "auto", padding: 16, fontSize: 14, lineHeight: 1.8, color: "#4a4a47" }}>
+                {summaryText ? (
+                  <div>{summaryText.split("\n").map((line, i) => <p key={i} style={{ margin: "0 0 8px" }}>{line}</p>)}</div>
+                ) : (
+                  <div style={{ color: "#9a9895", textAlign: "center", paddingTop: 40 }}>点击顶部"AI 纪要"按钮生成</div>
+                )}
+              </div>
+            ) : (
+            <div style={{ flex: 1, overflowY: "auto", padding: "4px 0" }}>
+              {subSegments.length === 0 ? (
+                <div style={{ padding: 16, color: "#9a9895", fontSize: 13, textAlign: "center" }}>无字幕数据，请先提取或载入</div>
+              ) : subSegments.map((seg, i) => (
+                <div key={i} style={{ borderBottom: "1px solid #f0eeea", padding: "6px 16px", fontSize: 13, color: "#4a4a47", display: "flex", gap: 8, alignItems: "flex-start" }}>
+                  <span onClick={() => seekTo(seg.start)} style={{ color: "#7d9d9c", fontFamily: "monospace", fontSize: 12, cursor: "pointer", flexShrink: 0, paddingTop: 2 }}>{fmt(seg.start)}</span>
+                  {editingSubIdx === i ? (
+                    <>
+                      <textarea
+                        value={editingSubText}
+                        onChange={(e) => setEditingSubText(e.target.value)}
+                        autoFocus
+                        rows={2}
+                        style={{ flex: 1, padding: "4px 8px", border: "1px solid #7d9d9c", borderRadius: 4, fontSize: 13, fontFamily: "inherit", color: "#4a4a47", outline: "none", resize: "vertical", boxSizing: "border-box" }}
+                      />
+                      <button style={{ ...S.btnSuccess, padding: "4px 10px", fontSize: 12, flexShrink: 0 }} onClick={() => { updateSubSegment(i, editingSubText); setEditingSubIdx(null); }}>确定</button>
+                      <button style={{ ...S.btnOutline, padding: "4px 10px", fontSize: 12, flexShrink: 0 }} onClick={() => setEditingSubIdx(null)}>取消</button>
+                    </>
+                  ) : (
+                    <>
+                      <span onClick={() => seekTo(seg.start)} style={{ flex: 1, cursor: "pointer", lineHeight: 1.5 }}>{seg.text}</span>
+                      <button style={{ ...S.btnOutline, padding: "2px 8px", fontSize: 11, flexShrink: 0 }} onClick={() => { setEditingSubIdx(i); setEditingSubText(seg.text); }}>编辑</button>
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
+            )}
           </div>
         </div>
         <div style={{ flex: 1, display: "flex" }}>

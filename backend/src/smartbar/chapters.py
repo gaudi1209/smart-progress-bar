@@ -1,7 +1,57 @@
 import re
 
 from .models import Chapter, ChapterOverview, SuspiciousSegment
-from .ai import extract_chapters_text
+from .ai import extract_chapters_text, extract_summary
+
+
+def _parse_time(t: str) -> float:
+    """解析 MM:SS 或 HH:MM:SS 为秒"""
+    parts = t.strip().split(":")
+    if len(parts) == 2:
+        return int(parts[0]) * 60 + float(parts[1])
+    if len(parts) == 3:
+        return int(parts[0]) * 3600 + int(parts[1]) * 60 + float(parts[2])
+    return 0.0
+
+
+def summary_to_chapters(summary_data: dict, duration: float) -> ChapterOverview:
+    """把 AI 纪要的 segments 转成 ChapterOverview"""
+    segments = summary_data.get("segments", [])
+    chapters = []
+    for seg in segments:
+        title = seg.get("title", "")[:15]
+        start = _parse_time(seg.get("start", "0"))
+        end = _parse_time(seg.get("end", "0"))
+        if end <= start:
+            end = start + 60
+        chapters.append(Chapter(title=title, start_time=start, end_time=end, summary=seg.get("content", "")))
+    if not chapters:
+        return ChapterOverview(chapters=[], duration=duration)
+    chapters.sort(key=lambda c: c.start_time)
+    chapters[0].start_time = 0.0
+    for i in range(len(chapters) - 1):
+        chapters[i].end_time = chapters[i + 1].start_time
+    chapters[-1].end_time = duration
+    return ChapterOverview(chapters=chapters, duration=duration)
+
+
+async def extract_summary_and_chapters(subtitles: list, duration: float) -> dict:
+    """一步生成纪要 + 章节（基于纪要段落）"""
+    sub_text = _sample_subtitles(subtitles, duration)
+    summary_data = await extract_summary(sub_text, duration)
+    overview = summary_to_chapters(summary_data, duration)
+    # 构建完整纪要文档（概述 + 各段详析）供前端展示
+    segments = summary_data.get("segments", [])
+    doc_lines = [summary_data.get("summary", "")]
+    for seg in segments:
+        doc_lines.append(f"\n{seg.get('start', '')}-{seg.get('end', '')} {seg.get('title', '')}")
+        doc_lines.append(seg.get("content", ""))
+    full_doc = "\n".join(doc_lines)
+    return {
+        "summary": full_doc,
+        "overview": overview.to_bilibili(),
+        "chapters": [c.model_dump() for c in overview.chapters],
+    }
 
 
 def extract_auto(subtitles: list, duration: float, interval: int = 60) -> ChapterOverview:

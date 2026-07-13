@@ -97,6 +97,25 @@ async def transcribe_project(pid: str):
 # === AI 章节分析 ===
 
 
+@router.post("/projects/{pid}/summary")
+async def summary_project(pid: str):
+    """AI 纪要：生成总体概述 + 逻辑段落分割（带标题和时间）"""
+    info = _load_project_info(pid)
+    pdir = get_projects_dir() / pid
+    subs_data = _load_json(pdir / "subtitles.json")
+    if not subs_data:
+        raise HTTPException(400, "没有字幕数据")
+    from ..models import Subtitle
+    from ..chapters import extract_summary_and_chapters
+    subtitles = [Subtitle(**s) for s in subs_data]
+    try:
+        result = await extract_summary_and_chapters(subtitles, info.duration)
+    except Exception as e:
+        raise HTTPException(502, f"AI 纪要生成失败: {e}") from e
+    _save_json(pdir / "summary.json", result)
+    return result
+
+
 @router.post("/projects/{pid}/analyze")
 async def analyze_project(pid: str, mode: str = "ai", interval: int = 60):
     info = _load_project_info(pid)
@@ -152,31 +171,51 @@ def preview_bar(pid: str, theme: str = "morandi-teal", progress: float = 0.42):
 
 
 @router.post("/projects/{pid}/compose")
-def compose_project(pid: str, theme: str = "morandi-teal", position: str = "top"):
+def compose_project(pid: str, theme: str = "morandi-teal", position: str = "top", burn_subtitles: bool = True):
     info, chapters = _load_chapters(pid)
     pdir = get_projects_dir() / pid
     bar_path = pdir / "bar.mp4"
-    if not bar_path.exists():
-        generate_bar(chapters, info.duration, bar_path, theme_name=theme)
+    # 每次合成都重新生成进度条，确保章节修改同步
+    generate_bar(chapters, info.duration, bar_path, theme_name=theme)
     video_path = pdir / info.source_name
     if not video_path.exists():
         raise HTTPException(400, f"视频文件不存在: {info.source_name}")
+
+    # 可选：生成字幕条（每次都重新生成，确保字幕修改同步）
+    sub_path = None
+    if burn_subtitles:
+        subs_data = _load_json(pdir / "subtitles.json")
+        if subs_data:
+            from ..models import Subtitle
+            from ..composer import _probe_size
+            from ..bar import generate_subtitle_strip, SUB_HEIGHT
+            subtitles = [Subtitle(**s) for s in subs_data]
+            video_w, _ = _probe_size(video_path)
+            sub_path = pdir / "sub_strip.mp4"
+            generate_subtitle_strip(subtitles, info.duration, sub_path, width=video_w)
+
     out_path = pdir / "composed.mp4"
     try:
-        compose(video_path, bar_path, out_path, position=position)
+        compose(video_path, bar_path, out_path, position=position, sub_path=sub_path, sub_height=SUB_HEIGHT)
     except RuntimeError as e:
         raise HTTPException(500, f"视频合成失败: {e}") from e
     out_with_chapters = pdir / "final.mp4"
     try:
         add_chapters(out_path, chapters, out_with_chapters, duration=info.duration)
     except RuntimeError as e:
-        # 章节嵌入失败不影响主输出
         import shutil
         shutil.copy2(out_path, out_with_chapters)
     return {"path": f"/api/projects/{pid}/download/final.mp4"}
 
 
-@router.post("/projects/{pid}/upload-bar")
+@router.post("/projects/{pid}/upload-subtitles")
+async def upload_subtitles(pid: str, payload: dict):
+    """前端保存编辑后的字幕（覆盖 subtitles.json）"""
+    _load_project_info(pid)
+    pdir = get_projects_dir() / pid
+    subs = payload.get("subtitles", [])
+    _save_json(pdir / "subtitles.json", subs)
+    return {"ok": True, "count": len(subs)}
 async def upload_bar(pid: str, file: UploadFile = File(...)):
     """上传自定义进度条视频，覆盖自动生成的 bar.mp4"""
     _load_project_info(pid)
